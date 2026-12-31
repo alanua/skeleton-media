@@ -223,10 +223,24 @@ class HomeHTTP:
             self.player['pause'] = not self.player['pause']
         elif path.endswith('/seek'):
             self.player['time-pos'] = self.player['time-pos'] + .1 if self.natural else body['position']
-        elif body['action'] == 'seek':
-            self.queue['position'] = body['value']
+        elif path == '/api/native/music/v1/action':
+            action = body.get('action')
+            if body.get('id') != 'configured player':
+                raise ValueError('invalid player')
+            if action in ('pause', 'resume'):
+                if any(key in body for key in ('uri', 'value', 'track')):
+                    raise ValueError('invalid control payload')
+                self.queue['state'] = 'paused' if action == 'pause' else 'playing'
+            elif action == 'seek':
+                value = body.get('value')
+                if ('uri' in body or body.get('track') != self.queue['track']
+                        or not home._number(value) or value > self.queue['duration']):
+                    raise ValueError('invalid seek payload')
+                self.queue['position'] = value
+            else:
+                raise ValueError('invalid music action')
         else:
-            self.queue['state'] = 'paused' if body['action'] == 'pause' else 'playing'
+            raise ValueError('unexpected endpoint')
         return {'ok': True}
 
 
@@ -264,7 +278,7 @@ def test_home_modes_fixed_mutations_and_fresh_title(monkeypatch, mode):
     assert len(commands) == 1
     post = [c for c in http.calls if c[0] == 'POST']
     assert len(post) == 1
-    expected = {'id': 'configured player', 'action': 'pause', 'track': 'a' * 24} if mode == 'music' else {'expected_mode': mode, 'action': 'playpause', 'phase': 'tap'}
+    expected = {'id': 'configured player', 'action': 'pause'} if mode == 'music' else {'expected_mode': mode, 'action': 'playpause', 'phase': 'tap'}
     assert post[0][2] == expected
 
 
@@ -504,3 +518,34 @@ def test_home_readback_failure_is_uncertain_and_deduped(monkeypatch):
     first = remote.operate('session', body)
     assert first == (202, {'status': 'uncertain'})
     assert remote.operate('session', body) == first and len(commands) == 1
+
+
+@pytest.mark.parametrize('action,state', [('pause', 'paused'), ('resume', 'playing')])
+def test_home_music_controls_validate_and_apply_action(monkeypatch, action, state):
+    remote, http, _ = home_remote(monkeypatch, 'music')
+    http.queue['state'] = 'playing' if action == 'pause' else 'paused'
+    assert remote.operate('session', home_body(remote))[0] == 200
+    assert http.queue['state'] == state
+    post = next(c for c in http.calls if c[0] == 'POST')
+    assert post[2] == {'id': 'configured player', 'action': action}
+
+
+@pytest.mark.parametrize('action', ['pause', 'resume'])
+@pytest.mark.parametrize('field', ['uri', 'value', 'track'])
+@pytest.mark.parametrize('value', [None, 'synthetic'])
+def test_home_fixture_rejects_control_fields(action, field, value):
+    http = HomeHTTP()
+    before = dict(http.queue)
+    with pytest.raises(ValueError, match='invalid control payload'):
+        http.request('POST', '/api/native/music/v1/action',
+                     {'id': 'configured player', 'action': action, field: value})
+    assert http.queue == before
+
+
+def test_home_fixture_rejects_unknown_music_action():
+    http = HomeHTTP()
+    before = dict(http.queue)
+    with pytest.raises(ValueError, match='invalid music action'):
+        http.request('POST', '/api/native/music/v1/action',
+                     {'id': 'configured player', 'action': 'invalid'})
+    assert http.queue == before

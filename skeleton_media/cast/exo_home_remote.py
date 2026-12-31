@@ -135,7 +135,9 @@ def execute(base_url, music_player_id, command):
     action, mode = command['action'], before['mode']
     if mode == 'music':
         path = '/api/native/music/v1/action'
-        body = {'id': music_player_id, 'track': before['item'], 'action': ('resume' if before['paused'] else 'pause') if action == 'playpause' else 'seek'}
+        # Pause/resume has no track fence: a tiny race remains between the
+        # fresh pre-dispatch track check above and Home applying the action.
+        body = {'id': music_player_id, 'action': ('resume' if before['paused'] else 'pause') if action == 'playpause' else 'seek'}
         if action == 'seek':
             body.update(value=int(command['position_seconds']), track=before['item'])
     elif action == 'playpause':

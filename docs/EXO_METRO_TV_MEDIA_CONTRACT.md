@@ -133,11 +133,14 @@ app.py; do not implement replacement Home routes or a separate undo store.
 Music reads only GET `/api/native/music/v1/queue?id=<registered-player>` for title,
 state (`playing`/`paused`), track identity, duration, position, and can_seek.
 Empty remote supported_actions does not disable native music capabilities.
-POST `/api/native/music/v1/action` carries `id`, `track`, and `action` pause/resume;
-seek carries `id`, `track`, `action: "seek"`, and integer `value`. The executor
-rechecks the active mode and track before mutation, and supplies track identity
-for the native guard. Native music does not accept an invented expected_mode
-field. There remains a mode-change race between that check and the native action.
+POST `/api/native/music/v1/action` carries only `id` and `action` for pause/resume;
+`uri`, `value`, and `track` must all be absent for these controls. Seek carries
+`id`, `track`, `action: "seek"`, and integer `value`. The executor rechecks the
+active mode and track before mutation, and supplies track identity only for the
+native seek guard. Pause/resume has no endpoint track fence, so a tiny residual
+track-change race remains between the fresh pre-dispatch check and application
+of the action. Native music does not accept an invented expected_mode field.
+There also remains a mode-change race between that check and the native action.
 
 YouTube (including kiosk) has no verified backend-specific current-state contract
 in the supplied installed API evidence. It therefore reports unavailable with no
